@@ -12,12 +12,20 @@ on:
 jobs:
   test:
     name: Run tests on Python ${{ matrix.python-version }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         python-version: ['3.8', '3.9', '3.10', '3.11']
+        include:
+          # setup-python has builds for these versions on Ubuntu 24.04.
+          - os: ubuntu-latest
+            python-version: '3.8'
+            runner: ubuntu-24.04
+          - os: ubuntu-latest
+            python-version: '3.9'
+            runner: ubuntu-24.04
 
     steps:
     - uses: actions/checkout@v4
