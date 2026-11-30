@@ -13,6 +13,12 @@ from typing import Dict, Union, Optional, BinaryIO, TextIO, Tuple, Any, cast
 from dataclasses import dataclass
 
 
+MAX_ENV_SIZE = 8 * 1024 * 1024
+CRC_HEADER_SIZE = 4
+REDUNDANT_HEADER_SIZE = 5
+ENV_TERMINATOR_SIZE = 2
+
+
 @dataclass
 class UBootEnv:
     """Class representing a U-Boot environment."""
@@ -37,6 +43,23 @@ class UBootEnv:
     def save(self, filename: Union[str, os.PathLike, BinaryIO]) -> None:
         """Save the environment to a file."""
         dump_env(self, filename)
+
+
+def _validate_env_size(env_size: int, header_size: int = CRC_HEADER_SIZE) -> None:
+    """Validate that an environment size is plausible."""
+    if isinstance(env_size, bool) or not isinstance(env_size, int):
+        raise ValueError(f"Invalid environment size: {env_size}")
+
+    minimum_size = header_size + ENV_TERMINATOR_SIZE
+    if env_size < minimum_size:
+        raise ValueError(
+            f"Invalid environment size: {env_size}; must be at least {minimum_size} bytes"
+        )
+
+    if env_size > MAX_ENV_SIZE:
+        raise ValueError(
+            f"Invalid environment size: {env_size}; maximum is {MAX_ENV_SIZE} bytes"
+        )
 
 
 def load_env(file_source: Union[str, os.PathLike, BinaryIO]) -> UBootEnv:
@@ -67,12 +90,12 @@ def load_env(file_source: Union[str, os.PathLike, BinaryIO]) -> UBootEnv:
             env_file.close()
     
     env_size = len(env)
-    if env_size not in (0x1f000, 0x2000, 0x4000, 0x8000, 0x20000, 0x40000):
-        raise ValueError(f"Invalid environment size: {env_size}")
+    _validate_env_size(env_size)
 
-    header_size = 4
+    header_size = CRC_HEADER_SIZE
     if binascii.crc32(env[header_size:]) != struct.unpack('<L', env[:4])[0]:
-        header_size = 5
+        header_size = REDUNDANT_HEADER_SIZE
+        _validate_env_size(env_size, header_size)
         if binascii.crc32(env[header_size:]) != struct.unpack('<L', env[:4])[0]:
             raise ValueError("Invalid CRC in environment header")
 
@@ -95,6 +118,8 @@ def dump_env(env: UBootEnv, file_dest: Union[str, os.PathLike, BinaryIO]) -> Non
         env: UBootEnv object to dump
         file_dest: Filename or file handle to write to
     """
+    _validate_env_size(env.env_size, env.header_size)
+
     # Create the binary content
     s = b'\x00' * env.header_size  # CRC + optional "redundand" count
     s += b''.join(
@@ -102,6 +127,12 @@ def dump_env(env: UBootEnv, file_dest: Union[str, os.PathLike, BinaryIO]) -> Non
         for key, value in sorted(env.content.items())
     )
     s += b'\x00'  # env terminator
+    if not env.content:
+        s += b'\x00'
+    if len(s) > env.env_size:
+        raise ValueError(
+            f"Environment content is too large for environment size: {env.env_size}"
+        )
     s += b'\xff' * (env.env_size - len(s))  # padding
     
     s = bytearray(s)

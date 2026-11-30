@@ -9,7 +9,13 @@ import tempfile
 import binascii
 import struct
 import pytest
-from py_uboot_env.uboot_env import UBootEnv, load_env, dump_env, format_env
+from py_uboot_env.uboot_env import (
+    MAX_ENV_SIZE,
+    UBootEnv,
+    load_env,
+    dump_env,
+    format_env,
+)
 
 
 @pytest.fixture
@@ -54,6 +60,8 @@ def create_test_env_file(path, content, env_size=0x2000, header_size=4):
         for key, value in sorted(content.items())
     )
     s += b'\x00'  # env terminator
+    if not content:
+        s += b'\x00'
     s += b'\xff' * (env_size - len(s))  # padding
     
     # Calculate and set CRC
@@ -140,25 +148,25 @@ class TestLoadEnv:
         assert env.env_size == 0x2000
         assert env.header_size == 5
 
-    def test_invalid_env_size(self, sample_env_dict):
-        """Test handling invalid environment size."""
-        # Create an in-memory file with invalid size
-        env_data = io.BytesIO()
-        s = b'\x00' * 4  # header
-        s += b''.join(
-            f"{key}={value}".encode('ascii') + b'\x00'
-            for key, value in sorted(sample_env_dict.items())
-        )
-        s += b'\x00'  # env terminator
-        s += b'\xff' * (0x1000 - len(s))  # Invalid size
-        
-        s = bytearray(s)
-        s[:4] = struct.pack('<L', binascii.crc32(s[4:]))
-        env_data.write(s)
-        env_data.seek(0)
-        
+    def test_load_non_whitelisted_env_size(self, sample_env_dict, env_file_path):
+        """Test loading a valid environment size that was not historically whitelisted."""
+        create_test_env_file(env_file_path, sample_env_dict, env_size=0x1000)
+
+        env = load_env(env_file_path)
+
+        assert env.content == sample_env_dict
+        assert env.env_size == 0x1000
+        assert env.header_size == 4
+
+    def test_load_too_small_env_size(self):
+        """Test handling an environment too small for a CRC and double-NUL terminator."""
         with pytest.raises(ValueError, match="Invalid environment size"):
-            load_env(env_data)
+            load_env(io.BytesIO(b'\x00' * 5))
+
+    def test_load_oversized_env_size(self):
+        """Test handling a suspiciously large environment."""
+        with pytest.raises(ValueError, match="Invalid environment size"):
+            load_env(io.BytesIO(b'\x00' * (MAX_ENV_SIZE + 1)))
 
     def test_invalid_crc(self, sample_env_dict, env_file_path):
         """Test handling invalid CRC."""
@@ -197,6 +205,34 @@ class TestDumpEnv:
         # Verify the contents
         loaded_env = load_env(env_file_path)
         assert loaded_env.content == sample_env.content
+
+    def test_dump_empty_environment_with_minimum_size(self):
+        """Test dumping an empty environment at the minimum valid size."""
+        env = UBootEnv(content={}, env_size=6, header_size=4)
+        env_data = io.BytesIO()
+
+        dump_env(env, env_data)
+
+        assert len(env_data.getvalue()) == 6
+        env_data.seek(0)
+        loaded_env = load_env(env_data)
+        assert loaded_env.content == {}
+        assert loaded_env.env_size == 6
+
+    @pytest.mark.parametrize("env_size", [True, "8192", 5, MAX_ENV_SIZE + 1])
+    def test_dump_invalid_env_size(self, sample_env_dict, env_size):
+        """Test rejecting invalid environment sizes before writing."""
+        env = UBootEnv(content=sample_env_dict, env_size=env_size, header_size=4)
+
+        with pytest.raises(ValueError, match="Invalid environment size"):
+            dump_env(env, io.BytesIO())
+
+    def test_dump_content_too_large_for_env_size(self):
+        """Test rejecting content that does not fit in the declared environment size."""
+        env = UBootEnv(content={"x": "y"}, env_size=8, header_size=4)
+
+        with pytest.raises(ValueError, match="Environment content is too large"):
+            dump_env(env, io.BytesIO())
 
 
 class TestFormatEnv:
