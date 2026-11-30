@@ -1,6 +1,7 @@
 name: Run Tests
 
 on:
+  workflow_call:
   push:
     branches:
       - '**'  # run on all branches
