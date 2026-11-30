@@ -81,6 +81,18 @@ class TestMainCLI:
             main(['get', env_file_path, 'test_var'])
             output = fake_out.getvalue().strip()
             assert output == "test_value"
+
+    def test_graph_with_variable_dependencies(self, sample_env, tmp_path, capsys):
+        sample_env.set('bootcmd', 'setenv greeting ${message}; run distro_bootcmd')
+        path = tmp_path / 'env.bin'
+        sample_env.save(path)
+
+        assert main(['graph', str(path)]) == 0
+
+        graph = capsys.readouterr().out
+        assert '"message"->"bootcmd";' in graph
+        assert '"bootcmd"->"greeting";' in graph
+        assert '"bootcmd"->"distro_bootcmd"' in graph
     
     def test_get_nonexistent_var(self, env_file_path):
         """Test getting a nonexistent variable."""

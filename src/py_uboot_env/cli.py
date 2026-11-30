@@ -13,7 +13,6 @@ import argparse
 import tempfile
 import subprocess
 from textwrap import indent
-from itertools import chain
 from collections import defaultdict
 from typing import Dict, Set, List, Optional, Union, Any, Tuple
 
@@ -207,6 +206,7 @@ def dot_env(env: UBootEnv) -> str:
     runs: Dict[str, List[Set[str]]] = {}
     
     parse_key(env, 'bootcmd', reads, writes, runs)
+    variables = set(reads).union(writes, *reads.values(), *writes.values())
     
     return """\
 digraph env {{
@@ -231,9 +231,7 @@ digraph env {{
 }}""".format(
         vars=indent('\n'.join(
             '"{key}";'.format(key=key)
-            for key in sorted(chain(
-                reads.keys(), reads.values(),
-                writes.keys(), writes.values()))
+            for key in sorted(variables)
         ), prefix=' '*4),
         commands=indent('\n'.join(
             '"{key}";'.format(key=key)

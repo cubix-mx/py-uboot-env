@@ -1,192 +1,104 @@
 # py-uboot-env
 
-A Python package for manipulating U-Boot environment files with a modern API and convenient CLI tools.
+Read, modify, and write binary U-Boot environment images from Python or the `uboot-env` command line.
 
 [![PyPI version](https://img.shields.io/pypi/v/py-uboot-env.svg)](https://pypi.org/project/py-uboot-env/)
 [![License](https://img.shields.io/github/license/cubix-mx/py-uboot-env.svg)](https://github.com/cubix-mx/py-uboot-env/blob/main/LICENSE)
 
-## Overview
-
-`py-uboot-env` provides functionality to read, modify, and write U-Boot environment files. It features both a programmer-friendly API and a versatile command-line interface.
-
-### Features
-
-- Command-line interface for common operations
-- Support for both file paths and file handles
-- Environment variable dependency analysis and visualization
-- Built-in environment editor with your system's default text editor
-
 ## Installation
 
-Install from PyPI:
+Requires Python 3.8 or newer.
 
 ```bash
-pip install py-uboot-env
+python -m pip install py-uboot-env
 ```
 
-## API Usage
+## Command line
 
-### Basic Usage
+Pass a binary U-Boot environment image as the first argument after the subcommand.
+
+```bash
+uboot-env dump u-boot.env
+uboot-env get u-boot.env bootdelay
+```
+
+`set`, `delete`, and `edit` write back to the input file. Make a copy before editing an image you plan to use on a device.
+
+```bash
+cp u-boot.env u-boot-edited.env
+uboot-env set u-boot-edited.env bootdelay 5
+uboot-env set u-boot-edited.env temporary_var example
+uboot-env delete u-boot-edited.env temporary_var
+```
+
+`uboot-env edit u-boot-edited.env` opens the variables as `key=value` lines using the `editor` executable on your `PATH`. If your system does not provide that command, use `set` and `delete`.
+
+### Dependency graphs
+
+The `graph` subcommand starts at `bootcmd` and follows recognized variable references, assignments, and `run` commands. It uses static analysis of the environment text. If you have [Graphviz](https://graphviz.org/) installed, use `dot` to render the output.
+
+```bash
+uboot-env graph u-boot.env > u-boot.dot
+dot -Tsvg u-boot.dot -o u-boot.svg
+```
+
+## Python API
+
+### Working with paths
 
 ```python
 from py_uboot_env import load_env
 
-# Load an environment file
-env = load_env('/path/to/uboot.env')
-
-# Read values
-bootcmd = env.get('bootcmd')
-bootdelay = env.get('bootdelay', '3')  # With default value
-
-# Modify values
+env = load_env('u-boot.env')
+print(env.get('bootdelay', '3'))
 env.set('bootdelay', '5')
 env.delete('unused_var')
-
-# Save changes
-env.save('/path/to/uboot.env')
+env.save('u-boot-edited.env')
 ```
 
-### Working with File Handles
+### Working with binary file handles
 
 ```python
-from py_uboot_env import load_env, dump_env
-import io
+from io import BytesIO
 
-# Create an in-memory file-like object
-buffer = io.BytesIO()
+from py_uboot_env import dump_env, load_env
 
-# Create a new environment and save it to the buffer
-env = load_env(existing_env_file)
-env.set('new_variable', 'value')
+with open('u-boot.env', 'rb') as source:
+    env = load_env(source)
+
+env.set('bootdelay', '5')
+buffer = BytesIO()
 dump_env(env, buffer)
-
-# Rewind the buffer and read it back
 buffer.seek(0)
-updated_env = load_env(buffer)
+assert load_env(buffer).get('bootdelay') == '5'
 ```
 
-## Command-Line Interface
+Use `format_env(env)` to get the variables as a readable string of `key=value` lines.
 
-`py-uboot-env` provides a single `uboot-env` command with multiple actions:
+## Supported image format
 
-### Viewing Environment Variables
-
-```bash
-# Dump the entire environment
-uboot-env dump /path/to/uboot.env
-
-# Get a specific variable
-uboot-env get /path/to/uboot.env bootcmd
-```
-
-### Modifying Environment Variables
-
-```bash
-# Set a variable
-uboot-env set /path/to/uboot.env bootdelay 5
-
-# Delete a variable
-uboot-env delete /path/to/uboot.env unused_var
-```
-
-### Interactive Editing
-
-Open the environment file in your default text editor:
-
-```bash
-uboot-env edit /path/to/uboot.env
-```
-
-### Dependency Analysis
-
-Generate a GraphViz DOT representation of variable dependencies:
-
-```bash
-# Generate DOT output
-uboot-env graph /path/to/uboot.env > uboot-deps.dot
-
-# Generate a PDF using GraphViz (if installed)
-uboot-env graph /path/to/uboot.env | dot -Tpdf -o uboot-deps.pdf
-```
-
-This analyzes which environment variables are read from, written to, or which commands are run by each variable, creating a visual dependency graph.
-
-## Environment File Format
-
-The package handles U-Boot environment files in their standard binary format, including:
-
-- CRC32 checksums in the header
-- Support for different environment sizes
-- Proper handling of redundant environment blocks
+- The package reads standalone binary environment images with a little-endian CRC32 header and ASCII `key=value` entries.
+- The size limit is 8 MiB. An image needs at least 6 bytes with a standard four-byte header or 7 bytes with a five-byte header. On save, the package recalculates the CRC, preserves the image size, and raises an error if the variables and terminator would exceed that size.
+- The reader recognizes a five-byte header with a redundancy flag. The writer emits `0` for that flag and has no logic for choosing between redundant copies. Use board-specific tooling for writes that must preserve or manage redundancy flags.
 
 ## Development
 
-### Testing
-
-The package includes a comprehensive test suite to ensure functionality and reliability.
-
-#### Running Tests Locally
-
-To run the test suite locally, first install pytest:
+Install the package in editable mode and run the tests from the repository root.
 
 ```bash
-pip install pytest
-```
-
-Then run the tests:
-
-```bash
+python -m pip install -e . pytest
 python -m pytest
 ```
 
-For more detailed output, use the verbose flag:
+GitHub Actions tests pushes on branches and pull requests targeting `main`. The matrix covers Python 3.8 through 3.11 on Linux, macOS, and Windows.
 
-```bash
-python -m pytest -v
-```
-
-#### Continuous Integration
-
-This project uses GitHub Actions for continuous integration testing:
-
-- Tests automatically run on every push and pull request
-- Tests run on multiple operating systems (Linux, Windows, macOS)
-- Tests run across multiple Python versions (3.8, 3.9, 3.10, 3.11)
-- Every release requires all tests to pass before publication to PyPI
-
-#### Test Coverage
-
-The test suite covers:
-
-- **Core Functionality**: Tests for the `UBootEnv` class methods (`get`, `set`, `delete`, `save`) and utility functions (`load_env`, `dump_env`, `format_env`).
-- **Error Handling**: Tests for handling invalid environment sizes and CRC errors.
-- **CLI Commands**: Tests for all environment manipulation commands (`dump`, `get`, `set`, `delete`, `edit`).
-- **Integration Tests**: End-to-end workflows for both API and CLI usage patterns.
-
-### Publishing to PyPI
-
-This package uses GitHub Actions to automatically publish to PyPI when a new release is created. To publish a new version:
-
-1. Update the version number in `pyproject.toml`
-2. Merge your changes to the `main` branch
-3. Create a new [GitHub Release](https://github.com/cubix-mx/py-uboot-env/releases/new) with a tag that matches the version (e.g., `v1.1.3`)
-
-**Important Notes:**
-- The version in `pyproject.toml` MUST be updated before creating a release tag, or PyPI will reject the publication.
-- The GitHub Action workflow will only publish to PyPI when a tag is pushed, not on regular commits.
-- The version tag should match the version in `pyproject.toml`.
-
-### Contributing
-
-1. Fork the repository
-2. Create a feature branch
-3. Submit a pull request
+To publish a release, update the version in `pyproject.toml` and `src/py_uboot_env/__init__.py`, then merge the changes to `main`. Push a matching version tag, such as `v1.1.1`, to run the test matrix, build the wheel and source archive, and publish both to PyPI through Trusted Publishing. Create the GitHub Release from that tag to share release notes. PyPI uses this README as the project description and `pyproject.toml` for package metadata at upload time.
 
 ## License
 
-This project is licensed under The Unlicense - see the LICENSE file for details.
+This project is dedicated to the public domain under [The Unlicense](https://github.com/cubix-mx/py-uboot-env/blob/main/LICENSE).
 
 ## Acknowledgments
 
 - [U-Boot Project](https://www.denx.de/wiki/U-Boot)
-- [Original code by Dave Jones](https://gist.github.com/waveform80/62f3cc34dc87b8c26e6febc7f28c404e) which served as the foundation for this package
+- [Original code by Dave Jones](https://gist.github.com/waveform80/62f3cc34dc87b8c26e6febc7f28c404e), the foundation for this package
